@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -276,11 +277,18 @@ class _InventoryPageState extends State<InventoryPage> {
                     color: const Color(0xFFF1F5F9),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(
-                    item.isProduct ? Icons.folder_outlined : Icons.build_outlined,
-                    color: const Color(0xFF475569),
-                    size: 20,
-                  ),
+                  child: item.imageUrl != null && item.imageUrl!.trim().isNotEmpty
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: item.imageUrl!.startsWith('http')
+                              ? Image.network(item.imageUrl!, fit: BoxFit.cover)
+                              : Image.file(File(item.imageUrl!), fit: BoxFit.cover),
+                        )
+                      : Icon(
+                          item.isProduct ? Icons.folder_outlined : Icons.build_outlined,
+                          color: const Color(0xFF475569),
+                          size: 20,
+                        ),
                 ),
                 _buildStockBadge(item, features),
               ],

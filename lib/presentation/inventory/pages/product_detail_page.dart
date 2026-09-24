@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -265,6 +266,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
   }
 
   Widget _buildHeroCard(Item item) {
+    final bool hasImage = item.imageUrl != null && item.imageUrl!.trim().isNotEmpty;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -281,7 +283,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
       ),
       child: Column(
         children: [
-          // Icon Container
+          // Icon or Image Container
           Container(
             width: 80,
             height: 80,
@@ -289,11 +291,18 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
               color: const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: Icon(
-              item.isProduct ? Icons.folder_outlined : Icons.build_outlined,
-              color: const Color(0xFF334155),
-              size: 40,
-            ),
+            child: hasImage
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: item.imageUrl!.startsWith('http')
+                        ? Image.network(item.imageUrl!, fit: BoxFit.cover)
+                        : Image.file(File(item.imageUrl!), fit: BoxFit.cover),
+                  )
+                : Icon(
+                    item.isProduct ? Icons.folder_outlined : Icons.build_outlined,
+                    color: const Color(0xFF334155),
+                    size: 40,
+                  ),
           ),
           const SizedBox(height: 14),
 

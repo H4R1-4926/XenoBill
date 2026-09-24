@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -53,11 +54,17 @@ class ProductCard extends StatelessWidget {
                     children: [
                       Positioned.fill(
                         child: hasImage
-                            ? Image.network(
-                                product.imageUrl!,
-                                fit: BoxFit.cover,
-                                errorBuilder: (ctx, err, stack) => _buildNoPhotoFallback(),
-                              )
+                            ? (product.imageUrl!.startsWith('http')
+                                ? Image.network(
+                                    product.imageUrl!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (ctx, err, stack) => _buildNoPhotoFallback(),
+                                  )
+                                : Image.file(
+                                    File(product.imageUrl!),
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (ctx, err, stack) => _buildNoPhotoFallback(),
+                                  ))
                             : _buildNoPhotoFallback(),
                       ),
                       if (isOutOfStock)

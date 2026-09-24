@@ -1,12 +1,17 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as path;
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../application/inventory/inventory_bloc.dart';
 import '../../../application/business/business_bloc.dart';
 import '../../../domain/entities/item.dart';
+import '../../invoice/widgets/pos/barcode_scanner_view.dart';
 
 class AddEditProductPage extends StatefulWidget {
   final Item? initialItem;
@@ -25,8 +30,7 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
 
   late ItemType _selectedType;
   late TextEditingController _nameController;
-  late TextEditingController _skuController;
-  late TextEditingController _barcodeController;
+  late TextEditingController _skuBarcodeController;
   late String _selectedCategory;
   late String _selectedUnit;
   late TextEditingController _purchasePriceController;
@@ -34,6 +38,8 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
   late int _selectedGstRate;
   late TextEditingController _stockController;
   late TextEditingController _lowStockController;
+  String? _imagePath;
+  bool _isScannerOpen = false;
   String? _categoryError;
   String? _unitError;
 
@@ -75,8 +81,12 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
 
     _selectedType = item?.type ?? ItemType.product;
     _nameController = TextEditingController(text: item?.name ?? '');
-    _skuController = TextEditingController(text: item?.sku ?? '');
-    _barcodeController = TextEditingController(text: item?.barcode ?? '');
+    
+    final existingSkuBarcode = item != null
+        ? (item.barcode.isNotEmpty ? item.barcode : item.sku)
+        : '';
+    _skuBarcodeController = TextEditingController(text: existingSkuBarcode);
+    _imagePath = item?.imageUrl;
 
     final initialCat = item?.category ?? 'Choose category';
     _selectedCategory = _categoryOptions.contains(initialCat) ? initialCat : 'Choose category';
@@ -105,8 +115,7 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
   @override
   void dispose() {
     _nameController.dispose();
-    _skuController.dispose();
-    _barcodeController.dispose();
+    _skuBarcodeController.dispose();
     _purchasePriceController.dispose();
     _sellingPriceController.dispose();
     _stockController.dispose();
@@ -114,20 +123,56 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
     super.dispose();
   }
 
+  Future<void> _pickAndSavePhoto() async {
+    try {
+      final result = await FilePickerPlatform.instance.pickFiles(
+        type: FileType.image,
+      );
+      if (result.isNotEmpty && result.first.path != null) {
+        final pickedPath = result.first.path!;
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final imagesDir = Directory(path.join(appDocDir.path, 'user_data', 'product_images'));
+        if (!await imagesDir.exists()) {
+          await imagesDir.create(recursive: true);
+        }
+        final fileName = '${DateTime.now().millisecondsSinceEpoch}_${path.basename(pickedPath)}';
+        final savedFile = await File(pickedPath).copy(path.join(imagesDir.path, fileName));
+        setState(() {
+          _imagePath = savedFile.path;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error selecting photo: $e')),
+        );
+      }
+    }
+  }
+
+  Widget _buildPhotoFallback() {
+    return Icon(
+      _selectedType == ItemType.product ? Icons.folder_outlined : Icons.build_outlined,
+      size: 42,
+      color: const Color(0xFF94A3B8),
+    );
+  }
+
   bool get _hasUnsavedChanges {
     final item = widget.initialItem;
     if (item == null) {
       return _nameController.text.trim().isNotEmpty ||
-          _skuController.text.trim().isNotEmpty ||
-          _barcodeController.text.trim().isNotEmpty ||
+          _skuBarcodeController.text.trim().isNotEmpty ||
+          _imagePath != null ||
           _selectedCategory != 'Choose category' ||
           _selectedUnit != 'Choose unit' ||
           _purchasePriceController.text.trim().isNotEmpty ||
           _sellingPriceController.text.trim().isNotEmpty;
     }
+    final existingSkuBarcode = item.barcode.isNotEmpty ? item.barcode : item.sku;
     return _nameController.text.trim() != item.name ||
-        _skuController.text.trim() != item.sku ||
-        _barcodeController.text.trim() != item.barcode ||
+        _skuBarcodeController.text.trim() != existingSkuBarcode ||
+        _imagePath != item.imageUrl ||
         _selectedCategory != item.category ||
         _selectedUnit != item.unit ||
         _purchasePriceController.text.trim() != (item.purchasePrice > 0 ? item.purchasePrice.toStringAsFixed(0) : '') ||
@@ -176,13 +221,15 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
         bizId = businessState.business.id;
       }
 
+      final skuBarcodeVal = _skuBarcodeController.text.trim();
+
       final newItem = Item(
         id: widget.initialItem?.id ?? const Uuid().v4(),
         businessId: bizId,
         type: _selectedType,
         name: _nameController.text.trim(),
-        sku: _skuController.text.trim(),
-        barcode: _barcodeController.text.trim(),
+        sku: skuBarcodeVal,
+        barcode: skuBarcodeVal,
         category: _selectedCategory,
         unit: _selectedUnit,
         purchasePrice: double.tryParse(_purchasePriceController.text) ?? 0.0,
@@ -191,6 +238,7 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
         gstRate: _selectedGstRate.toDouble(),
         currentStock: _selectedType == ItemType.product ? (int.tryParse(_stockController.text) ?? 0) : 0,
         lowStockLimit: _selectedType == ItemType.product ? (int.tryParse(_lowStockController.text) ?? 5) : 0,
+        imageUrl: _imagePath,
       );
 
       if (isEditing) {
@@ -319,43 +367,60 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
                   Center(
                     child: Column(
                       children: [
-                        Stack(
-                          children: [
-                            Container(
-                              width: 110,
-                              height: 110,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                              child: Icon(
-                                _selectedType == ItemType.product ? Icons.folder_outlined : Icons.build_outlined,
-                                size: 42,
-                                color: const Color(0xFF94A3B8),
-                              ),
-                            ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                width: 32,
-                                height: 32,
-                                decoration: const BoxDecoration(
-                                  color: AppColors.brightCyan,
-                                  shape: BoxShape.circle,
+                        GestureDetector(
+                          onTap: _pickAndSavePhoto,
+                          child: Stack(
+                            children: [
+                              Container(
+                                width: 110,
+                                height: 110,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(24),
                                 ),
-                                child: const Icon(Icons.camera_alt, color: AppColors.deepNavy, size: 16),
+                                child: (_imagePath != null && _imagePath!.isNotEmpty)
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(24),
+                                        child: _imagePath!.startsWith('http')
+                                            ? Image.network(
+                                                _imagePath!,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) => _buildPhotoFallback(),
+                                              )
+                                            : Image.file(
+                                                File(_imagePath!),
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) => _buildPhotoFallback(),
+                                              ),
+                                      )
+                                    : _buildPhotoFallback(),
                               ),
-                            ),
-                          ],
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: const BoxDecoration(
+                                    color: AppColors.brightCyan,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.camera_alt, color: AppColors.deepNavy, size: 16),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 8),
-                        const Text(
-                          'Change photo',
-                          style: TextStyle(
-                            color: Color(0xFF5A6275),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                        GestureDetector(
+                          onTap: _pickAndSavePhoto,
+                          child: Text(
+                            _imagePath != null && _imagePath!.isNotEmpty ? 'Change photo' : 'Upload photo',
+                            style: const TextStyle(
+                              color: Color(0xFF5A6275),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ],
@@ -379,24 +444,38 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
                   const SizedBox(height: 14),
 
                   if (_selectedType == ItemType.product) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildRoundedInputField(
-                            label: 'SKU',
-                            hint: 'RICE005',
-                            controller: _skuController,
-                          ),
+                    if (_isScannerOpen) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: BarcodeScannerView(
+                          onScan: (code) {
+                            setState(() {
+                              _skuBarcodeController.text = code;
+                              _isScannerOpen = false;
+                            });
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Scanned barcode: $code'),
+                                duration: const Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          onClose: () => setState(() => _isScannerOpen = false),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _buildRoundedInputField(
-                            label: 'Barcode',
-                            hint: '8901030826404',
-                            controller: _barcodeController,
-                          ),
+                      ),
+                    ],
+                    _buildRoundedInputField(
+                      label: 'SKU / Barcode',
+                      hint: '8901030826404',
+                      controller: _skuBarcodeController,
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _isScannerOpen ? Icons.close : Icons.qr_code_scanner,
+                          color: _isScannerOpen ? AppColors.error : AppColors.deepNavy,
                         ),
-                      ],
+                        tooltip: _isScannerOpen ? 'Close scanner' : 'Scan barcode',
+                        onPressed: () => setState(() => _isScannerOpen = !_isScannerOpen),
+                      ),
                     ),
                     const SizedBox(height: 14),
                   ],
@@ -607,6 +686,7 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
     TextInputType keyboardType = TextInputType.text,
     String? Function(String?)? validator,
     String? prefixText,
+    Widget? suffixIcon,
   }) {
     return FormField<String>(
       initialValue: controller.text,
@@ -654,6 +734,7 @@ class _AddEditProductPageState extends State<AddEditProductPage> {
                   hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
                   prefixText: prefixText,
                   prefixStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF111418)),
+                  suffixIcon: suffixIcon,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,

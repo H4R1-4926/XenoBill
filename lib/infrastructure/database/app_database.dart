@@ -175,6 +175,7 @@ class AppDatabase {
             lowStockLimit: itemMap['lowStockLimit'] ?? 5,
             durationMinutes: itemMap['durationMinutes'] ?? 0,
             isActive: itemMap['isActive'] ?? true,
+            imageUrl: itemMap['imageUrl'],
           );
         }).toList();
       } catch (_) {
@@ -396,6 +397,7 @@ class AppDatabase {
           'lowStockLimit': i.lowStockLimit,
           'durationMinutes': i.durationMinutes,
           'isActive': i.isActive,
+          'imageUrl': i.imageUrl,
         }).toList()));
 
         await prefs.setString('user_${userId}_customers_json', jsonEncode(customers.map((c) => {
@@ -521,6 +523,7 @@ class AppDatabase {
         'lowStockLimit': i.lowStockLimit,
         'durationMinutes': i.durationMinutes,
         'isActive': i.isActive,
+        'imageUrl': i.imageUrl,
       }).toList(),
       'customers': customers.map((c) => {
         'id': c.id,
@@ -601,6 +604,7 @@ class AppDatabase {
             lowStockLimit: itemMap['lowStockLimit'] ?? 5,
             durationMinutes: itemMap['durationMinutes'] ?? 0,
             isActive: itemMap['isActive'] ?? true,
+            imageUrl: itemMap['imageUrl'],
           );
         }).toList();
       }

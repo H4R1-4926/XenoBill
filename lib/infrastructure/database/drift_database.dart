@@ -4,6 +4,8 @@ import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 
+import 'app_database.dart';
+
 part 'drift_database.g.dart';
 
 /// Table schema for Accounts stored in Drift local SQLite database.
@@ -140,10 +142,17 @@ class AppDriftDatabase extends _$AppDriftDatabase {
         },
       );
 
-  static LazyDatabase _openConnection() {
+  static LazyDatabase _openConnection([String? userId]) {
     return LazyDatabase(() async {
       final dbFolder = await getApplicationDocumentsDirectory();
-      final file = File(p.join(dbFolder.path, 'xenobiz_local.sqlite'));
+      final effectiveUserId = (userId != null && userId.isNotEmpty)
+          ? userId
+          : (AppDatabase.instance.activeUserId ?? 'user_default');
+      final userDbDir = Directory(p.join(dbFolder.path, 'Database', effectiveUserId));
+      if (!await userDbDir.exists()) {
+        await userDbDir.create(recursive: true);
+      }
+      final file = File(p.join(userDbDir.path, 'xenobiz_local.sqlite'));
       return NativeDatabase.createInBackground(file);
     });
   }

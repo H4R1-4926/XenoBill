@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../domain/entities/business.dart';
 import '../../domain/entities/business_type.dart';
@@ -23,6 +26,16 @@ class AppDatabase {
   bool isLoggedIn = false;
   bool isBusinessConfigured = false;
   String? activeUserId;
+
+  /// Returns the Database/<userId>/ folder path inside internal app storage (Application Documents Directory).
+  Future<Directory> getUserDatabaseDirectory(String userId) async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final userDbDir = Directory(p.join(appDir.path, 'Database', userId));
+    if (!await userDbDir.exists()) {
+      await userDbDir.create(recursive: true);
+    }
+    return userDbDir;
+  }
 
   Business? currentBusiness;
   InvoiceDisplaySettings invoiceDisplaySettings = const InvoiceDisplaySettings();
@@ -69,6 +82,14 @@ class AppDatabase {
     activeUserId = userId;
     final prefs = await SharedPreferences.getInstance();
 
+    final userDbDir = await getUserDatabaseDirectory(userId);
+    final bizFile = File(p.join(userDbDir.path, 'business.json'));
+    final itemsFile = File(p.join(userDbDir.path, 'items.json'));
+    final custFile = File(p.join(userDbDir.path, 'customers.json'));
+    final invFile = File(p.join(userDbDir.path, 'invoices.json'));
+    final expFile = File(p.join(userDbDir.path, 'expenses.json'));
+    final invSettingsFile = File(p.join(userDbDir.path, 'invoice_settings.json'));
+
     final userBizKey = 'user_${userId}_business_json';
     final userItemsKey = 'user_${userId}_items_json';
     final userCustKey = 'user_${userId}_customers_json';
@@ -76,13 +97,13 @@ class AppDatabase {
     final userExpKey = 'user_${userId}_expenses_json';
     final userConfiguredKey = 'user_${userId}_is_business_configured';
 
-    // MIGRATION: If legacy global un-scoped keys exist and user key doesn't, migrate them to this user
-    String? bizJson = prefs.getString(userBizKey);
-    String? itemsStr = prefs.getString(userItemsKey);
-    String? custStr = prefs.getString(userCustKey);
-    String? invStr = prefs.getString(userInvKey);
-    String? expStr = prefs.getString(userExpKey);
+    String? bizJson = await bizFile.exists() ? await bizFile.readAsString() : prefs.getString(userBizKey);
+    String? itemsStr = await itemsFile.exists() ? await itemsFile.readAsString() : prefs.getString(userItemsKey);
+    String? custStr = await custFile.exists() ? await custFile.readAsString() : prefs.getString(userCustKey);
+    String? invStr = await invFile.exists() ? await invFile.readAsString() : prefs.getString(userInvKey);
+    String? expStr = await expFile.exists() ? await expFile.readAsString() : prefs.getString(userExpKey);
 
+    // MIGRATION: If legacy global un-scoped keys exist and user key doesn't, migrate them to this user
     if (bizJson == null && prefs.containsKey('business_json')) {
       bizJson = prefs.getString('business_json');
       itemsStr = prefs.getString('real_items_json');
@@ -102,7 +123,9 @@ class AppDatabase {
 
     isBusinessConfigured = prefs.getBool(userConfiguredKey) ?? (bizJson != null);
 
-    final invSettingsStr = prefs.getString('user_${userId}_invoice_settings_json') ?? prefs.getString('invoice_settings_json');
+    String? invSettingsStr = await invSettingsFile.exists()
+        ? await invSettingsFile.readAsString()
+        : (prefs.getString('user_${userId}_invoice_settings_json') ?? prefs.getString('invoice_settings_json'));
     if (invSettingsStr != null) {
       try {
         invoiceDisplaySettings = InvoiceDisplaySettings.fromJsonString(invSettingsStr);
@@ -273,7 +296,8 @@ class AppDatabase {
     }
 
     // Subscription Details Cache
-    final subStr = prefs.getString('user_${userId}_subscription_json');
+    final subFile = File(p.join(userDbDir.path, 'subscription.json'));
+    final subStr = await subFile.exists() ? await subFile.readAsString() : prefs.getString('user_${userId}_subscription_json');
     if (subStr != null) {
       try {
         subscriptionDetails = SubscriptionDetails.fromJson(jsonDecode(subStr));
@@ -284,23 +308,31 @@ class AppDatabase {
   Future<void> saveSubscriptionDetails(SubscriptionDetails details) async {
     subscriptionDetails = details;
     if (activeUserId != null && activeUserId!.isNotEmpty) {
+      final userId = activeUserId!;
       final prefs = await SharedPreferences.getInstance();
+      final json = jsonEncode(details.toJson());
       await prefs.setString(
-        'user_${activeUserId}_subscription_json',
-        jsonEncode(details.toJson()),
+        'user_${userId}_subscription_json',
+        json,
       );
+      final userDbDir = await getUserDatabaseDirectory(userId);
+      await File(p.join(userDbDir.path, 'subscription.json')).writeAsString(json);
     }
   }
 
   Future<void> saveSubscriptionTransactions(List<SubscriptionTransaction> transactions) async {
     subscriptionTransactions = transactions;
     if (activeUserId != null && activeUserId!.isNotEmpty) {
+      final userId = activeUserId!;
       final prefs = await SharedPreferences.getInstance();
       final listJson = transactions.map((t) => t.toJson()).toList();
+      final json = jsonEncode(listJson);
       await prefs.setString(
-        'user_${activeUserId}_subscription_tx_json',
-        jsonEncode(listJson),
+        'user_${userId}_subscription_tx_json',
+        json,
       );
+      final userDbDir = await getUserDatabaseDirectory(userId);
+      await File(p.join(userDbDir.path, 'subscription_transactions.json')).writeAsString(json);
     }
   }
 
@@ -321,7 +353,7 @@ class AppDatabase {
       features: BusinessType.retail.defaultFeatures,
     );
     items = [
-      Item(
+      const Item(
         id: 'item_demo_1',
         businessId: 'biz_demo',
         name: 'Demo Product',
@@ -351,7 +383,7 @@ class AppDatabase {
     await saveLocalState();
   }
 
-  /// Saves active user's local state isolated to activeUserId
+  /// Saves active user's local state isolated to Database/<userId>/ folder and SharedPreferences
   Future<void> saveLocalState() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('is_logged_in', isLoggedIn);
@@ -360,10 +392,15 @@ class AppDatabase {
       final userId = activeUserId!;
       await prefs.setString('active_user_id', userId);
       await prefs.setBool('user_${userId}_is_business_configured', isBusinessConfigured);
-      await prefs.setString('user_${userId}_invoice_settings_json', invoiceDisplaySettings.toJsonString());
+
+      final userDbDir = await getUserDatabaseDirectory(userId);
+
+      final invSettingsJson = invoiceDisplaySettings.toJsonString();
+      await prefs.setString('user_${userId}_invoice_settings_json', invSettingsJson);
+      await File(p.join(userDbDir.path, 'invoice_settings.json')).writeAsString(invSettingsJson);
 
       if (currentBusiness != null) {
-        await prefs.setString('user_${userId}_business_json', jsonEncode({
+        final bizMap = {
           'id': currentBusiness!.id,
           'accountId': userId,
           'name': currentBusiness!.name,
@@ -376,9 +413,12 @@ class AppDatabase {
           'invoicePrefix': currentBusiness!.invoicePrefix,
           'nextInvoiceNumber': currentBusiness!.nextInvoiceNumber,
           'features': currentBusiness!.features.toJson(),
-        }));
+        };
+        final bizJson = jsonEncode(bizMap);
+        await prefs.setString('user_${userId}_business_json', bizJson);
+        await File(p.join(userDbDir.path, 'business.json')).writeAsString(bizJson);
 
-        await prefs.setString('user_${userId}_items_json', jsonEncode(items.map((i) => {
+        final itemsMapList = items.map((i) => {
           'id': i.id,
           'businessId': i.businessId,
           'type': i.type.name,
@@ -398,9 +438,12 @@ class AppDatabase {
           'durationMinutes': i.durationMinutes,
           'isActive': i.isActive,
           'imageUrl': i.imageUrl,
-        }).toList()));
+        }).toList();
+        final itemsJson = jsonEncode(itemsMapList);
+        await prefs.setString('user_${userId}_items_json', itemsJson);
+        await File(p.join(userDbDir.path, 'items.json')).writeAsString(itemsJson);
 
-        await prefs.setString('user_${userId}_customers_json', jsonEncode(customers.map((c) => {
+        final custMapList = customers.map((c) => {
           'id': c.id,
           'businessId': c.businessId,
           'name': c.name,
@@ -410,9 +453,12 @@ class AppDatabase {
           'gstin': c.gstin,
           'outstandingBalance': c.outstandingBalance,
           'totalInvoices': c.totalInvoices,
-        }).toList()));
+        }).toList();
+        final custJson = jsonEncode(custMapList);
+        await prefs.setString('user_${userId}_customers_json', custJson);
+        await File(p.join(userDbDir.path, 'customers.json')).writeAsString(custJson);
 
-        await prefs.setString('user_${userId}_invoices_json', jsonEncode(invoices.map((inv) => {
+        final invMapList = invoices.map((inv) => {
           'id': inv.id,
           'businessId': inv.businessId,
           'invoiceNumber': inv.invoiceNumber,
@@ -441,9 +487,12 @@ class AppDatabase {
           'paidAmount': inv.paidAmount,
           'dueAmount': inv.dueAmount,
           'status': inv.status.name,
-        }).toList()));
+        }).toList();
+        final invJson = jsonEncode(invMapList);
+        await prefs.setString('user_${userId}_invoices_json', invJson);
+        await File(p.join(userDbDir.path, 'invoices.json')).writeAsString(invJson);
 
-        await prefs.setString('user_${userId}_expenses_json', jsonEncode(expenses.map((e) => {
+        final expMapList = expenses.map((e) => {
           'id': e.id,
           'businessId': e.businessId,
           'category': e.category,
@@ -455,7 +504,10 @@ class AppDatabase {
           'reference': e.reference,
           'customerId': e.customerId,
           'customerName': e.customerName,
-        }).toList()));
+        }).toList();
+        final expJson = jsonEncode(expMapList);
+        await prefs.setString('user_${userId}_expenses_json', expJson);
+        await File(p.join(userDbDir.path, 'expenses.json')).writeAsString(expJson);
       }
     }
   }
